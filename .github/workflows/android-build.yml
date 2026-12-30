@@ -4,7 +4,7 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,3 +26,11 @@ jobs:
           name: FLOWDIVE-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Publish direct download
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk FLOWDIVE.apk
+          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "FLOWDIVE AI (debug)" --notes "Latest debug build" --target "$GITHUB_SHA"
+          gh release upload latest FLOWDIVE.apk --clobber
