@@ -17,14 +17,37 @@ val httpClient: OkHttpClient = OkHttpClient.Builder()
     .build()
 
 /** A single-use token plus the setup message the backend locked into it. */
-data class LiveCredentials(val token: String, val setup: String)
+data class LiveCredentials(val token: String, val setup: String, val direct: Boolean = false)
 
 class Backend(private val settings: Settings) {
-    suspend fun health(): String = call(Request.Builder().url("${base()}/health")).let {
-        "model=${it.optString("model")}"
+    private val direct get() = settings.geminiKey.isNotEmpty()
+
+    /** Throws with a readable message if the key or server does not work. */
+    suspend fun test(): String {
+        if (!direct) {
+            val health = call(Request.Builder().url("${base()}/health"))
+            credentials(null)
+            return "model=${health.optString("model")}"
+        }
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/${settings.model}")
+                .header("x-goog-api-key", settings.geminiKey)
+                .build()
+            httpClient.newCall(request).execute().use {
+                if (!it.isSuccessful) throw IOException("HTTP ${it.code}: تحقق من المفتاح واسم النموذج")
+            }
+        }
+        return "model=${settings.model}"
     }
 
     suspend fun credentials(resumeHandle: String?): LiveCredentials {
+        if (direct) {
+            val setup = LiveSetup.build(
+                settings.model, settings.voice, settings.language, settings.instructions, resumeHandle,
+            )
+            return LiveCredentials(settings.geminiKey, setup, direct = true)
+        }
         val body = JSONObject()
             .put("model", settings.model)
             .put("voice", settings.voice)
@@ -41,7 +64,7 @@ class Backend(private val settings: Settings) {
     private fun base(): String {
         val url = settings.backendUrl
         require(url.startsWith("https://") || url.startsWith("http://127.0.0.1")) {
-            "اضبط رابط الخادم (https) أولاً / Set the backend URL first"
+            "أدخل مفتاح Gemini من إعدادات المفتاح أولاً / Add your Gemini key first"
         }
         return url
     }

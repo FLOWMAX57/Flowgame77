@@ -4,6 +4,9 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Color
 import android.graphics.Path
+import android.graphics.drawable.GradientDrawable
+import android.view.MotionEvent
+import kotlin.math.abs
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -24,7 +27,67 @@ class FlowAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
 
+    private var bubble: TextView? = null
+
+    /** Floating button shown while a conversation is running. Drag to move, tap to use. */
+    fun showBubble(label: String, color: Int, onTap: () -> Unit) {
+        val windows = getSystemService(WindowManager::class.java)
+        val view = bubble ?: TextView(this).also { created ->
+            val size = (64 * resources.displayMetrics.density).toInt()
+            val params = WindowManager.LayoutParams(
+                size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, -3,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.LEFT
+                x = resources.displayMetrics.widthPixels - size
+                y = resources.displayMetrics.heightPixels / 3
+            }
+            created.gravity = Gravity.CENTER
+            created.textSize = 24f
+            var startX = 0f
+            var startY = 0f
+            var originX = 0
+            var originY = 0
+            var moved = false
+            created.setOnTouchListener { view, event ->
+                val dx = event.rawX - startX
+                val dy = event.rawY - startY
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startX = event.rawX
+                        startY = event.rawY
+                        originX = params.x
+                        originY = params.y
+                        moved = false
+                    }
+                    MotionEvent.ACTION_MOVE -> if (moved || abs(dx) > 20 || abs(dy) > 20) {
+                        moved = true
+                        params.x = originX + dx.toInt()
+                        params.y = originY + dy.toInt()
+                        windows.updateViewLayout(view, params)
+                    }
+                    MotionEvent.ACTION_UP -> if (!moved) view.performClick()
+                }
+                true
+            }
+            windows.addView(created, params)
+            bubble = created
+        }
+        view.text = label
+        view.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+        view.setOnClickListener { onTap() }
+    }
+
+    fun hideBubble() {
+        bubble?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        bubble = null
+    }
+
     override fun onDestroy() {
+        hideBubble()
         instance = null
         super.onDestroy()
     }

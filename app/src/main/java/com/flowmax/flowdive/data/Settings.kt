@@ -35,19 +35,26 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("history", true)
         set(v) = prefs.edit().putBoolean("history", v).apply()
 
-    /** Backend access token, encrypted with a key that never leaves the Android Keystore. */
+    /** Secrets are encrypted with a key that never leaves the Android Keystore. */
     var appToken: String
-        get() = runCatching {
-            val data = Base64.decode(string("token", ""), Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(TRANSFORM)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))
-            String(cipher.doFinal(data, 12, data.size - 12))
-        }.getOrDefault("")
-        set(v) {
-            val cipher = Cipher.getInstance(TRANSFORM)
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            put("token", Base64.encodeToString(cipher.iv + cipher.doFinal(v.trim().toByteArray()), Base64.NO_WRAP))
-        }
+        get() = readSecret("token")
+        set(v) = writeSecret("token", v)
+    var geminiKey: String
+        get() = readSecret("gemini")
+        set(v) = writeSecret("gemini", v)
+
+    private fun readSecret(name: String): String = runCatching {
+        val data = Base64.decode(string(name, ""), Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(TRANSFORM)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))
+        String(cipher.doFinal(data, 12, data.size - 12))
+    }.getOrDefault("")
+
+    private fun writeSecret(name: String, value: String) {
+        val cipher = Cipher.getInstance(TRANSFORM)
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        put(name, Base64.encodeToString(cipher.iv + cipher.doFinal(value.trim().toByteArray()), Base64.NO_WRAP))
+    }
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

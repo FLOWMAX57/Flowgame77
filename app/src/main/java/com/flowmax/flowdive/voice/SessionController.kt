@@ -1,6 +1,8 @@
 package com.flowmax.flowdive.voice
 
+import android.graphics.Color
 import android.util.Base64
+import com.flowmax.flowdive.automation.FlowAccessibilityService
 import com.flowmax.flowdive.FlowApp
 import com.flowmax.flowdive.capture.CaptureService
 import com.flowmax.flowdive.data.Message
@@ -17,6 +19,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -48,6 +52,21 @@ class SessionController(private val app: FlowApp) {
     private var muteUntilTurnEnds = false
 
     val active get() = job?.isActive == true
+
+    init {
+        // Keep the floating bubble in step with the conversation.
+        scope.launch {
+            state.map { it.phase }.distinctUntilChanged().collect { phase ->
+                val service = FlowAccessibilityService.instance ?: return@collect
+                when (phase) {
+                    Phase.IDLE, Phase.ERROR -> service.hideBubble()
+                    Phase.CONNECTING -> service.showBubble("…", Color.GRAY) { stop() }
+                    Phase.LISTENING -> service.showBubble("🎙", Color.rgb(34, 211, 238)) { stop() }
+                    Phase.SPEAKING -> service.showBubble("✋", Color.rgb(59, 130, 246)) { interrupt() }
+                }
+            }
+        }
+    }
 
     fun start() {
         if (active) return

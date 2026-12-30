@@ -37,7 +37,7 @@ enum class Screen(val ar: String, val en: String) {
     AUTOMATION("التحكم بالهاتف", "Phone automation"),
     HISTORY("المحادثات والذاكرة", "History & memory"),
     AI("إعدادات الذكاء", "AI settings"),
-    API("إعدادات الخادم", "API configuration"),
+    API("إعدادات المفتاح", "API key"),
     PERMISSIONS("الأذونات", "Permissions"),
     PRIVACY("الخصوصية", "Privacy"),
     ABOUT("حول FLOWDIVE", "About"),

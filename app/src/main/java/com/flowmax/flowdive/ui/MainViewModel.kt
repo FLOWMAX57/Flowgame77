@@ -38,10 +38,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         status.value = "…"
         viewModelScope.launch {
             status.value = runCatching {
-                val backend = Backend(app.settings)
-                val health = backend.health()
-                backend.credentials(null)
-                "✅ $health"
+                "✅ ${Backend(app.settings).test()}"
             }.getOrElse { "❌ ${it.message}" }
         }
     }

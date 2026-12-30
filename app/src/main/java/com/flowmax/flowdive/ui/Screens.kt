@@ -38,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,8 +89,8 @@ fun HomeScreen(model: MainViewModel, open: (Screen) -> Unit) {
                 if (connected) tr("متصل بالإنترنت: ميزات Gemini متاحة", "Online: Gemini features available")
                 else tr("بدون إنترنت: الأوامر المحلية فقط", "Offline: local commands only")
             )
-            if (model.app.settings.backendUrl.isEmpty()) {
-                Text(tr("ابدأ من «إعدادات الخادم»", "Start with API configuration"), color = Blue)
+            if (model.app.settings.geminiKey.isEmpty() && model.app.settings.backendUrl.isEmpty()) {
+                Text(tr("ابدأ من «إعدادات المفتاح»", "Start with key setup"), color = Blue)
             }
         }
         Screen.entries.drop(1).forEach { screen ->
@@ -132,6 +133,13 @@ fun VoiceScreen(model: MainViewModel) {
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (granted(context, Manifest.permission.RECORD_AUDIO)) VoiceService.start(context)
     }
+    var leaveWhenReady by remember { mutableStateOf(false) }
+    LaunchedEffect(state.phase) {
+        if (leaveWhenReady && state.phase == Phase.LISTENING) {
+            leaveWhenReady = false
+            if (FlowAccessibilityService.instance != null) (context as? android.app.Activity)?.moveTaskToBack(true)
+        }
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -147,9 +155,18 @@ fun VoiceScreen(model: MainViewModel) {
             },
             color = Cyan, fontSize = 22.sp,
         )
+        if (FlowAccessibilityService.instance == null) {
+            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                Text(tr(
+                    "فعّل خدمة الوصول لتظهر الأيقونة العائمة ويتحكم بالهاتف",
+                    "Enable accessibility for the floating button and phone control",
+                ))
+            }
+        }
         Waveform(state.level, state.phase == Phase.SPEAKING, running)
         Button(
             onClick = {
+                leaveWhenReady = !running
                 if (running) model.app.session.stop()
                 else if (granted(context, Manifest.permission.RECORD_AUDIO)) VoiceService.start(context)
                 else permissions.launch(
@@ -274,25 +291,35 @@ fun AiSettingsScreen(model: MainViewModel) {
 @Composable
 fun ApiScreen(model: MainViewModel) {
     val settings = model.app.settings
+    var key by remember { mutableStateOf(settings.geminiKey) }
     var url by remember { mutableStateOf(settings.backendUrl) }
     var token by remember { mutableStateOf(settings.appToken) }
+    var advanced by remember { mutableStateOf(settings.backendUrl.isNotEmpty()) }
     val status by model.status.collectAsStateWithLifecycle()
     Page {
-        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(),
-            label = { Text(tr("رابط الخادم", "Backend URL")) }, singleLine = true)
-        OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(),
-            label = { Text(tr("رمز التطبيق APP_TOKEN", "APP_TOKEN")) }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation())
+        FlowCard(tr("مفتاح Gemini", "Gemini key")) {
+            Text(tr("خذ المفتاح من aistudio.google.com والصقه هنا.", "Get a key at aistudio.google.com and paste it."))
+            OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(),
+                label = { Text("API key") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation())
+            Text(tr("يُحفظ مشفراً على هاتفك فقط.", "Stored encrypted on this phone only."))
+        }
+        TextButton(onClick = { advanced = !advanced }) { Text(tr("خيار متقدم: خادم خاص", "Advanced: own server")) }
+        if (advanced) {
+            Text(tr("اترك المفتاح فارغاً لاستخدام الخادم.", "Leave the key empty to use the server."))
+            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(),
+                label = { Text(tr("رابط الخادم", "Backend URL")) }, singleLine = true)
+            OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(),
+                label = { Text("APP_TOKEN") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation())
+        }
         Button(onClick = {
+            settings.geminiKey = key
             settings.backendUrl = url
             settings.appToken = token
             model.testConnection()
-        }) { Text(tr("حفظ واختبار الاتصال", "Save and test")) }
+        }) { Text(tr("حفظ واختبار", "Save and test")) }
         if (status.isNotEmpty()) Text(status)
-        Text(tr(
-            "مفتاح Gemini يبقى في الخادم فقط. لا تكتبه هنا.",
-            "The Gemini key stays on the server. Never enter it here.",
-        ))
     }
 }
 

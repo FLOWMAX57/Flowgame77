@@ -13,9 +13,9 @@ class LiveClient(private val credentials: LiveCredentials) {
     private var socket: WebSocket? = null
 
     fun connect() {
+        val method = if (credentials.direct) "BidiGenerateContent?key=" else "BidiGenerateContentConstrained?access_token="
         val url = "wss://generativelanguage.googleapis.com/ws/" +
-            "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained" +
-            "?access_token=${credentials.token}"
+            "google.ai.generativelanguage.v1beta.GenerativeService.$method${credentials.token}"
         socket = httpClient.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 webSocket.send("{\"setup\":${credentials.setup}}")
