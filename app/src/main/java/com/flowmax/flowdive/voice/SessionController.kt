@@ -116,6 +116,10 @@ class SessionController(private val app: FlowApp) {
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: IllegalArgumentException) {
+                // Missing or invalid settings: retrying cannot help.
+                stop(e.message.orEmpty())
+                return
             } catch (e: Exception) {
                 reason = e.message ?: e.javaClass.simpleName
             }
