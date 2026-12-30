@@ -9,6 +9,7 @@ sealed interface Action {
     data class Click(val target: String) : Action
     data class TypeText(val text: String, val field: String = "") : Action
     data class Scroll(val direction: Direction) : Action
+    data object PressEnter : Action
     data object Back : Action
     data object Home : Action
     data object ReadScreen : Action
@@ -31,6 +32,7 @@ object ActionFactory {
             "scroll" -> Action.Direction.entries
                 .firstOrNull { it.name.equals(arg("direction"), ignoreCase = true) }
                 ?.let { Action.Scroll(it) }
+            "press_enter" -> Action.PressEnter
             "go_back" -> Action.Back
             "go_home" -> Action.Home
             "read_screen" -> Action.ReadScreen

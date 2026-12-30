@@ -184,9 +184,9 @@ class SessionController(private val app: FlowApp) {
         val result = when {
             action == null -> com.flowmax.flowdive.automation.Result("rejected", "Unknown or invalid action")
             action == Action.LookAtScreen -> {
-                val frame = CaptureService.latestFrame()
+                val frame = FlowAccessibilityService.instance?.screenshot() ?: CaptureService.latestFrame()
                 if (frame == null) {
-                    com.flowmax.flowdive.automation.Result("failed", "Screen sharing is off; the user must start it")
+                    com.flowmax.flowdive.automation.Result("failed", "Could not capture the screen")
                 } else {
                     live.send(Protocol.image(frame))
                     com.flowmax.flowdive.automation.Result("sent", "Current screen image sent")

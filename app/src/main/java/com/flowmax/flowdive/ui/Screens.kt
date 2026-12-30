@@ -79,24 +79,75 @@ private fun Page(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/** Everything needed on one page: key, save, allow control, start. */
 @Composable
 fun HomeScreen(model: MainViewModel, open: (Screen) -> Unit) {
     val context = LocalContext.current
-    val connected = remember { online(context) }
+    val settings = model.app.settings
+    var key by remember { mutableStateOf(settings.geminiKey) }
+    var more by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        refresh++
+        onPauseOrDispose { }
+    }
+    val control = remember(refresh) { FlowAccessibilityService.instance != null }
+    val state by model.app.session.state.collectAsStateWithLifecycle()
+    val status by model.status.collectAsStateWithLifecycle()
+    val running = state.phase != Phase.IDLE && state.phase != Phase.ERROR
+    var leaveWhenReady by remember { mutableStateOf(false) }
+    LaunchedEffect(state.phase) {
+        if (leaveWhenReady && state.phase == Phase.LISTENING) {
+            leaveWhenReady = false
+            (context as? android.app.Activity)?.moveTaskToBack(true)
+        }
+    }
+    fun begin() {
+        leaveWhenReady = true
+        VoiceService.start(context)
+    }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (granted(context, Manifest.permission.RECORD_AUDIO)) begin()
+    }
     Page {
-        FlowCard(tr("الحالة", "Status")) {
-            Text(
-                if (connected) tr("متصل بالإنترنت: ميزات Gemini متاحة", "Online: Gemini features available")
-                else tr("بدون إنترنت: الأوامر المحلية فقط", "Offline: local commands only")
-            )
-            if (model.app.settings.geminiKey.isEmpty() && model.app.settings.backendUrl.isEmpty()) {
-                Text(tr("ابدأ من «إعدادات المفتاح»", "Start with key setup"), color = Blue)
+        FlowCard(tr("١. المفتاح", "1. Key")) {
+            OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(),
+                label = { Text("Gemini API key") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation())
+            Button(onClick = { settings.geminiKey = key; model.testConnection() }) { Text(tr("حفظ", "Save")) }
+            if (status.isNotEmpty()) Text(status)
+        }
+        FlowCard(tr("٢. السماح بالتحكم", "2. Allow control") + if (control) " ✅" else "") {
+            if (!control) {
+                Text(tr("مرة واحدة: فعّل FLOWDIVE من إعدادات الوصول.", "Once: enable FLOWDIVE in accessibility."))
+                Button(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                    Text(tr("فعّل", "Enable"))
+                }
+                TextButton(onClick = { open(Screen.PERMISSIONS) }) {
+                    Text(tr("ظهر «إعداد مقيّد»؟", "Restricted setting?"))
+                }
             }
         }
-        Screen.entries.drop(1).forEach { screen ->
-            FlowCard(modifier = Modifier.clickable { open(screen) }) {
-                Text(tr(screen.ar, screen.en), fontSize = 17.sp)
-            }
+        Button(
+            onClick = {
+                if (running) model.app.session.stop()
+                else if (granted(context, Manifest.permission.RECORD_AUDIO)) begin()
+                else permissions.launch(
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+                    } else arrayOf(Manifest.permission.RECORD_AUDIO)
+                )
+            },
+            enabled = running || (control && key.isNotBlank()),
+            modifier = Modifier.fillMaxWidth().height(72.dp),
+        ) {
+            Text(if (running) tr("إيقاف", "Stop") else tr("▶ تشغيل", "▶ Start"), fontSize = 24.sp)
+        }
+        if (state.phase == Phase.CONNECTING) Text(tr("جاري الاتصال…", "Connecting…"))
+        if (state.error.isNotEmpty()) Text(state.error)
+        TextButton(onClick = { more = !more }) { Text(tr("المزيد", "More")) }
+        if (more) Screen.entries.drop(1).forEach { screen ->
+            TextButton(onClick = { open(screen) }) { Text(tr(screen.ar, screen.en)) }
         }
     }
 }

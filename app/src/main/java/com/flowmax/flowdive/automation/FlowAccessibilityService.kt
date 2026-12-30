@@ -2,7 +2,12 @@ package com.flowmax.flowdive.automation
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
+import android.util.Base64
+import android.view.Display
+import java.io.ByteArrayOutputStream
 import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
 import android.view.MotionEvent
@@ -97,7 +102,7 @@ class FlowAccessibilityService : AccessibilityService() {
     fun nodes(): List<AccessibilityNodeInfo> {
         val result = mutableListOf<AccessibilityNodeInfo>()
         fun walk(node: AccessibilityNodeInfo?) {
-            if (node == null || result.size >= 250) return
+            if (node == null || result.size >= 600) return
             if (node.isVisibleToUser) result += node
             for (i in 0 until node.childCount) walk(node.getChild(i))
         }
@@ -109,9 +114,13 @@ class FlowAccessibilityService : AccessibilityService() {
     fun label(node: AccessibilityNodeInfo): String =
         if (node.isPassword) "" else (node.text ?: node.contentDescription ?: node.hintText)?.toString().orEmpty()
 
-    fun describe(): String = nodes()
-        .mapNotNull { node ->
-            val text = label(node).take(160)
+    private var numbered = emptyList<AccessibilityNodeInfo>()
+
+    /** Lists the screen as numbered elements. [remember] makes "#n" clickable afterwards. */
+    fun describe(remember: Boolean = false): String {
+        val listed = mutableListOf<AccessibilityNodeInfo>()
+        val text = StringBuilder()
+        for (node in nodes()) {
             val kind = when {
                 node.isPassword -> "password-field(hidden)"
                 node.isEditable -> "input"
@@ -119,12 +128,52 @@ class FlowAccessibilityService : AccessibilityService() {
                 node.isScrollable -> "scrollable"
                 else -> "text"
             }
-            if (text.isBlank() && kind == "text") null else "[$kind] $text"
+            // Web links and list rows often carry their text in child elements.
+            val label = (if (node.isClickable) fullLabel(node) else label(node)).take(160)
+            if (label.isBlank() && kind == "text") continue
+            text.append('#').append(listed.size).append(" [").append(kind).append("] ").append(label).append('\n')
+            listed += node
+            if (text.length > 9000) break
         }
-        .joinToString("\n")
-        .take(6000)
+        if (remember) numbered = listed
+        return text.toString()
+    }
+
+    fun pressEnter(): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        val field = inputField("") ?: return false
+        return field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+    }
+
+    /** A half-size JPEG of the screen, without a separate screen-sharing dialog (Android 11+). */
+    suspend fun screenshot(): String? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        return suspendCancellableCoroutine { continuation ->
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val buffer = screenshot.hardwareBuffer
+                    val full = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                        ?.copy(Bitmap.Config.ARGB_8888, false)
+                    buffer.close()
+                    val jpeg = full?.let {
+                        val small = Bitmap.createScaledBitmap(it, it.width / 2, it.height / 2, true)
+                        val out = ByteArrayOutputStream()
+                        small.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    }
+                    continuation.resume(jpeg)
+                }
+
+                override fun onFailure(errorCode: Int) = continuation.resume(null)
+            })
+        }
+    }
 
     fun find(target: String): AccessibilityNodeInfo? {
+        if (target.startsWith("#")) {
+            val index = target.drop(1).trim().toIntOrNull() ?: return null
+            return numbered.getOrNull(index)?.takeIf { it.refresh() }
+        }
         val wanted = TextNormalizer.normalize(target)
         if (wanted.isEmpty()) return null
         val all = nodes().map { it to TextNormalizer.normalize(label(it)) }

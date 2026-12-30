@@ -75,6 +75,7 @@ class ActionExecutor(private val context: Context) {
             )
             is Action.Click -> changed(svc!!.click(node!!), before, "Clicked $label")
             is Action.TypeText -> type(svc!!, action)
+            Action.PressEnter -> changed(svc!!.pressEnter(), before, "Pressed enter")
             is Action.Scroll -> changed(svc!!.swipe(action.direction), before, "Scrolled ${action.direction}")
             Action.Back -> changed(
                 svc!!.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK),
@@ -84,7 +85,7 @@ class ActionExecutor(private val context: Context) {
                 svc!!.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME),
                 before, "Went home",
             )
-            Action.ReadScreen -> svc!!.describe().let {
+            Action.ReadScreen -> svc!!.describe(remember = true).let {
                 if (it.isBlank()) Result("failed", "No readable elements on this screen")
                 else Result("verified", it)
             }

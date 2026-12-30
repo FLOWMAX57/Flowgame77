@@ -37,7 +37,9 @@ class DomainTest {
     @Test fun enforcesSafetyPolicy() {
         assertEquals(Verdict.CONFIRM, ActionPolicy.evaluate(Action.Click("إرسال"), "com.whatsapp", "إرسال"))
         assertEquals(Verdict.CONFIRM, ActionPolicy.evaluate(Action.Click("ok"), "com.shop", "Pay now"))
-        assertEquals(Verdict.CONFIRM, ActionPolicy.evaluate(Action.TypeText("hi"), "com.whatsapp"))
+        assertEquals(Verdict.ALLOW, ActionPolicy.evaluate(Action.TypeText("hi"), "com.whatsapp"))
+        assertEquals(Verdict.CONFIRM, ActionPolicy.evaluate(Action.PressEnter, "com.whatsapp"))
+        assertEquals(Verdict.ALLOW, ActionPolicy.evaluate(Action.PressEnter, "com.android.chrome"))
         assertEquals(Verdict.BLOCK, ActionPolicy.evaluate(Action.Click("Allow"), "com.android.permissioncontroller", "Allow"))
         assertEquals(Verdict.ALLOW, ActionPolicy.evaluate(Action.Click("Search"), "com.google.android.youtube", "Search"))
     }
