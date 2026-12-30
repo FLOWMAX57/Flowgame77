@@ -1,0 +1,164 @@
+package com.flowmax.flowdive.automation
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Color
+import android.graphics.Path
+import android.view.Gravity
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.flowmax.flowdive.domain.Action
+import com.flowmax.flowdive.domain.TextNormalizer
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+class FlowAccessibilityService : AccessibilityService() {
+    override fun onServiceConnected() {
+        instance = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        instance = null
+        super.onDestroy()
+    }
+
+    val foregroundPackage: String get() = rootInActiveWindow?.packageName?.toString().orEmpty()
+
+    fun nodes(): List<AccessibilityNodeInfo> {
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || result.size >= 250) return
+            if (node.isVisibleToUser) result += node
+            for (i in 0 until node.childCount) walk(node.getChild(i))
+        }
+        walk(rootInActiveWindow)
+        return result
+    }
+
+    /** Password fields are never read. */
+    fun label(node: AccessibilityNodeInfo): String =
+        if (node.isPassword) "" else (node.text ?: node.contentDescription ?: node.hintText)?.toString().orEmpty()
+
+    fun describe(): String = nodes()
+        .mapNotNull { node ->
+            val text = label(node).take(160)
+            val kind = when {
+                node.isPassword -> "password-field(hidden)"
+                node.isEditable -> "input"
+                node.isClickable -> "button"
+                node.isScrollable -> "scrollable"
+                else -> "text"
+            }
+            if (text.isBlank() && kind == "text") null else "[$kind] $text"
+        }
+        .joinToString("\n")
+        .take(6000)
+
+    fun find(target: String): AccessibilityNodeInfo? {
+        val wanted = TextNormalizer.normalize(target)
+        if (wanted.isEmpty()) return null
+        val all = nodes().map { it to TextNormalizer.normalize(label(it)) }
+        return all.firstOrNull { it.second == wanted }?.first
+            ?: all.firstOrNull { wanted in it.second }?.first
+    }
+
+    /** Text of the element and its children, used to judge how sensitive a click is. */
+    fun fullLabel(node: AccessibilityNodeInfo): String {
+        val parts = mutableListOf(label(clickable(node) ?: node), label(node))
+        val parent = clickable(node) ?: node
+        for (i in 0 until parent.childCount) parent.getChild(i)?.let { parts += label(it) }
+        return parts.filter { it.isNotBlank() }.distinct().joinToString(" ")
+    }
+
+    private fun clickable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = node
+        while (current != null && !current.isClickable) current = current.parent
+        return current
+    }
+
+    fun click(node: AccessibilityNodeInfo): Boolean =
+        clickable(node)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+
+    fun inputField(hint: String): AccessibilityNodeInfo? {
+        val inputs = nodes().filter { it.isEditable }
+        val wanted = TextNormalizer.normalize(hint)
+        return inputs.firstOrNull { wanted.isNotEmpty() && wanted in TextNormalizer.normalize(label(it)) }
+            ?: inputs.firstOrNull { it.isFocused }
+            ?: inputs.singleOrNull()
+    }
+
+    suspend fun swipe(direction: Action.Direction): Boolean {
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val h = resources.displayMetrics.heightPixels.toFloat()
+        // "Down" means reveal content below, so the finger moves up.
+        val path = Path().apply {
+            when (direction) {
+                Action.Direction.DOWN -> { moveTo(w / 2, h * 0.75f); lineTo(w / 2, h * 0.3f) }
+                Action.Direction.UP -> { moveTo(w / 2, h * 0.3f); lineTo(w / 2, h * 0.75f) }
+                Action.Direction.RIGHT -> { moveTo(w * 0.85f, h / 2); lineTo(w * 0.15f, h / 2) }
+                Action.Direction.LEFT -> { moveTo(w * 0.15f, h / 2); lineTo(w * 0.85f, h / 2) }
+            }
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 300))
+            .build()
+        return suspendCancellableCoroutine { continuation ->
+            val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) = continuation.resume(true)
+                override fun onCancelled(g: GestureDescription?) = continuation.resume(false)
+            }, null)
+            if (!accepted) continuation.resume(false)
+        }
+    }
+
+    /** Asks the user on top of whatever app is open. */
+    suspend fun confirm(question: String): Boolean = suspendCancellableCoroutine { continuation ->
+        val windows = getSystemService(WindowManager::class.java)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(8, 18, 40))
+            setPadding(48, 48, 48, 48)
+        }
+        var shown = true
+        fun dismiss() {
+            if (shown) windows.removeView(panel)
+            shown = false
+        }
+        fun answer(value: Boolean) {
+            dismiss()
+            if (continuation.isActive) continuation.resume(value)
+        }
+        panel.addView(TextView(this).apply {
+            text = question
+            textSize = 18f
+            setTextColor(Color.WHITE)
+        })
+        panel.addView(Button(this).apply {
+            text = "نعم، نفّذ"
+            setOnClickListener { answer(true) }
+        })
+        panel.addView(Button(this).apply {
+            text = "لا، ألغِ"
+            setOnClickListener { answer(false) }
+        })
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, -3,
+        ).apply { gravity = Gravity.BOTTOM }
+        windows.addView(panel, params)
+        continuation.invokeOnCancellation { panel.post { dismiss() } }
+    }
+
+    companion object {
+        var instance: FlowAccessibilityService? = null
+            private set
+    }
+}
