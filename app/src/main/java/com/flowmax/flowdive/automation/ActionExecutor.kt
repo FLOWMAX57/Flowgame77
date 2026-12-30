@@ -11,21 +11,60 @@ import com.flowmax.flowdive.domain.ActionPolicy
 import com.flowmax.flowdive.domain.AppMatcher
 import com.flowmax.flowdive.domain.InstalledApp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** status: verified | unverified | failed | rejected | blocked | sent */
 data class Result(val status: String, val detail: String)
 
+data class ActivityEntry(
+    val action: String,
+    val status: String,
+    val detail: String,
+    val time: Long = System.currentTimeMillis(),
+)
+
 /** Validate, confirm, execute, verify. Call on the main thread. */
 class ActionExecutor(private val context: Context) {
     private val service get() = FlowAccessibilityService.instance
 
-    suspend fun execute(action: Action): Result = try {
-        run(action)
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result("failed", e.message ?: e.javaClass.simpleName)
+    private val entries = MutableStateFlow(emptyList<ActivityEntry>())
+
+    /** Newest first. Kept in memory only, because screen text must not be stored. */
+    val log = entries.asStateFlow()
+
+    suspend fun execute(action: Action): Result {
+        val entry = ActivityEntry(describe(action), "running", "")
+        entries.update { (listOf(entry) + it).take(50) }
+        fun finish(result: Result) = entries.update { list ->
+            val detail = if (action == Action.ReadScreen && result.status == "verified") "" else result.detail
+            list.map { if (it === entry) entry.copy(status = result.status, detail = detail) else it }
+        }
+        return try {
+            run(action).also { finish(it) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            finish(Result("rejected", "Cancelled"))
+            throw e
+        } catch (e: Exception) {
+            Result("failed", e.message ?: e.javaClass.simpleName).also { finish(it) }
+        }
+    }
+
+    private fun describe(action: Action) = when (action) {
+        is Action.OpenApp -> "فتح ${action.name}"
+        is Action.OpenUrl -> "فتح رابط"
+        is Action.ShareText -> "مشاركة نص"
+        is Action.OpenSettings -> "فتح الإعدادات"
+        is Action.Click -> "ضغط ${action.target}"
+        is Action.TypeText -> "كتابة نص"
+        is Action.Scroll -> "تمرير ${action.direction}"
+        Action.PressEnter -> "إدخال"
+        Action.Back -> "رجوع"
+        Action.Home -> "الشاشة الرئيسية"
+        Action.ReadScreen -> "قراءة الشاشة"
+        Action.LookAtScreen -> "لقطة للشاشة"
     }
 
     private suspend fun run(action: Action): Result {

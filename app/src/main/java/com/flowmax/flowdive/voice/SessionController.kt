@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-enum class Phase { IDLE, CONNECTING, LISTENING, SPEAKING, ERROR }
+enum class Phase { IDLE, CONNECTING, LISTENING, THINKING, SPEAKING, ERROR }
 
 data class VoiceState(
     val phase: Phase = Phase.IDLE,
@@ -62,6 +62,7 @@ class SessionController(private val app: FlowApp) {
                     Phase.IDLE, Phase.ERROR -> service.hideBubble()
                     Phase.CONNECTING -> service.showBubble("…", Color.GRAY) { stop() }
                     Phase.LISTENING -> service.showBubble("🎙", Color.rgb(34, 211, 238)) { stop() }
+                    Phase.THINKING -> service.showBubble("⏳", Color.rgb(99, 102, 241)) { stop() }
                     Phase.SPEAKING -> service.showBubble("✋", Color.rgb(59, 130, 246)) { interrupt() }
                 }
             }
@@ -174,7 +175,10 @@ class SessionController(private val app: FlowApp) {
                 flushTurn()
                 mutableState.update { it.copy(phase = Phase.LISTENING) }
             }
-            is LiveEvent.ToolCall -> toolJobs += scope.launch { runTool(event, live) }
+            is LiveEvent.ToolCall -> {
+                mutableState.update { it.copy(phase = Phase.THINKING) }
+                toolJobs += scope.launch { runTool(event, live) }
+            }
             else -> Unit
         }
     }

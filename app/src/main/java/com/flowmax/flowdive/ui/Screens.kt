@@ -4,32 +4,20 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -38,7 +26,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,9 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -57,18 +41,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flowmax.flowdive.automation.FlowAccessibilityService
-import com.flowmax.flowdive.capture.CaptureService
-import com.flowmax.flowdive.voice.Phase
-import com.flowmax.flowdive.voice.VoiceService
-import kotlin.math.sin
 
-private fun online(context: Context): Boolean {
-    val manager = context.getSystemService(ConnectivityManager::class.java)
-    return manager.getNetworkCapabilities(manager.activeNetwork)
-        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-}
-
-private fun granted(context: Context, permission: String) =
+internal fun granted(context: Context, permission: String) =
     ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
 @Composable
@@ -79,217 +53,11 @@ private fun Page(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** Everything needed on one page: key, save, allow control, start. */
 @Composable
-fun HomeScreen(model: MainViewModel, open: (Screen) -> Unit) {
-    val context = LocalContext.current
-    val settings = model.app.settings
-    var key by remember { mutableStateOf(settings.geminiKey) }
-    var more by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
-    LifecycleResumeEffect(Unit) {
-        refresh++
-        onPauseOrDispose { }
-    }
-    val control = remember(refresh) { FlowAccessibilityService.instance != null }
-    val state by model.app.session.state.collectAsStateWithLifecycle()
-    val status by model.status.collectAsStateWithLifecycle()
-    val running = state.phase != Phase.IDLE && state.phase != Phase.ERROR
-    var leaveWhenReady by remember { mutableStateOf(false) }
-    LaunchedEffect(state.phase) {
-        if (leaveWhenReady && state.phase == Phase.LISTENING) {
-            leaveWhenReady = false
-            (context as? android.app.Activity)?.moveTaskToBack(true)
-        }
-    }
-    fun begin() {
-        leaveWhenReady = true
-        VoiceService.start(context)
-    }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (granted(context, Manifest.permission.RECORD_AUDIO)) begin()
-    }
+fun SettingsScreen(open: (Screen) -> Unit) {
     Page {
-        FlowCard(tr("١. المفتاح", "1. Key")) {
-            OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(),
-                label = { Text("Gemini API key") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation())
-            Button(onClick = { settings.geminiKey = key; model.testConnection() }) { Text(tr("حفظ", "Save")) }
-            if (status.isNotEmpty()) Text(status)
-        }
-        FlowCard(tr("٢. السماح بالتحكم", "2. Allow control") + if (control) " ✅" else "") {
-            if (!control) {
-                Text(tr("مرة واحدة: فعّل FLOWDIVE من إعدادات الوصول.", "Once: enable FLOWDIVE in accessibility."))
-                Button(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
-                    Text(tr("فعّل", "Enable"))
-                }
-                TextButton(onClick = { open(Screen.PERMISSIONS) }) {
-                    Text(tr("ظهر «إعداد مقيّد»؟", "Restricted setting?"))
-                }
-            }
-        }
-        Button(
-            onClick = {
-                if (running) model.app.session.stop()
-                else if (granted(context, Manifest.permission.RECORD_AUDIO)) begin()
-                else permissions.launch(
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-                    } else arrayOf(Manifest.permission.RECORD_AUDIO)
-                )
-            },
-            enabled = running || (control && key.isNotBlank()),
-            modifier = Modifier.fillMaxWidth().height(72.dp),
-        ) {
-            Text(if (running) tr("إيقاف", "Stop") else tr("▶ تشغيل", "▶ Start"), fontSize = 24.sp)
-        }
-        if (state.phase == Phase.CONNECTING) Text(tr("جاري الاتصال…", "Connecting…"))
-        if (state.error.isNotEmpty()) Text(state.error)
-        TextButton(onClick = { more = !more }) { Text(tr("المزيد", "More")) }
-        if (more) Screen.entries.drop(1).forEach { screen ->
-            TextButton(onClick = { open(screen) }) { Text(tr(screen.ar, screen.en)) }
-        }
-    }
-}
-
-@Composable
-private fun Waveform(level: Float, speaking: Boolean, active: Boolean) {
-    val phase by rememberInfiniteTransition(label = "wave").animateFloat(
-        0f, 6.283f, infiniteRepeatable(tween(1200), RepeatMode.Restart), label = "phase",
-    )
-    Canvas(Modifier.fillMaxWidth().height(90.dp)) {
-        val bars = 32
-        val step = size.width / bars
-        val strength = when {
-            !active -> 0.05f
-            speaking -> 0.7f
-            else -> 0.1f + level
-        }
-        for (i in 0 until bars) {
-            val h = (size.height * strength * (0.35f + 0.65f * kotlin.math.abs(sin(phase + i * 0.5f))))
-                .coerceIn(4f, size.height)
-            drawRoundRect(
-                if (speaking) Blue else Cyan,
-                Offset(i * step, (size.height - h) / 2), Size(step * 0.55f, h), CornerRadius(8f),
-            )
-        }
-    }
-}
-
-@Composable
-fun VoiceScreen(model: MainViewModel) {
-    val context = LocalContext.current
-    val state by model.app.session.state.collectAsStateWithLifecycle()
-    val running = state.phase != Phase.IDLE && state.phase != Phase.ERROR
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (granted(context, Manifest.permission.RECORD_AUDIO)) VoiceService.start(context)
-    }
-    var leaveWhenReady by remember { mutableStateOf(false) }
-    LaunchedEffect(state.phase) {
-        if (leaveWhenReady && state.phase == Phase.LISTENING) {
-            leaveWhenReady = false
-            if (FlowAccessibilityService.instance != null) (context as? android.app.Activity)?.moveTaskToBack(true)
-        }
-    }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            when (state.phase) {
-                Phase.IDLE -> tr("اضغط للتحدث", "Tap to talk")
-                Phase.CONNECTING -> tr("جاري الاتصال…", "Connecting…")
-                Phase.LISTENING -> tr("أسمعك", "Listening")
-                Phase.SPEAKING -> tr("أتحدث", "Speaking")
-                Phase.ERROR -> tr("تعذر الاتصال", "Connection failed")
-            },
-            color = Cyan, fontSize = 22.sp,
-        )
-        if (FlowAccessibilityService.instance == null) {
-            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
-                Text(tr(
-                    "فعّل خدمة الوصول لتظهر الأيقونة العائمة ويتحكم بالهاتف",
-                    "Enable accessibility for the floating button and phone control",
-                ))
-            }
-        }
-        Waveform(state.level, state.phase == Phase.SPEAKING, running)
-        Button(
-            onClick = {
-                leaveWhenReady = !running
-                if (running) model.app.session.stop()
-                else if (granted(context, Manifest.permission.RECORD_AUDIO)) VoiceService.start(context)
-                else permissions.launch(
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-                    } else arrayOf(Manifest.permission.RECORD_AUDIO)
-                )
-            },
-            modifier = Modifier.size(150.dp), shape = CircleShape,
-        ) { Text(if (running) "■" else "🎙", fontSize = 44.sp) }
-        if (state.phase == Phase.SPEAKING) {
-            OutlinedButton(onClick = { model.app.session.interrupt() }) { Text(tr("قاطع الرد", "Interrupt")) }
-        }
-        if (state.error.isNotEmpty()) Text(state.error)
-        if (state.userText.isNotEmpty()) FlowCard(tr("أنت", "You")) { Text(state.userText) }
-        if (state.modelText.isNotEmpty()) FlowCard("FLOWDIVE") { Text(state.modelText) }
-    }
-}
-
-@Composable
-fun ScreenShareScreen(model: MainViewModel) {
-    val context = LocalContext.current
-    val sharing by CaptureService.sharing.collectAsStateWithLifecycle()
-    var note by remember { mutableStateOf("") }
-    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        result.data?.takeIf { result.resultCode == android.app.Activity.RESULT_OK }
-            ?.let { CaptureService.start(context, it) }
-    }
-    val sent = tr("أُرسلت لقطة، اسأل عنها بصوتك", "Frame sent; ask about it by voice")
-    val noSession = tr("ابدأ المحادثة الصوتية أولاً", "Start a voice session first")
-    Page {
-        FlowCard(tr("مشاركة الشاشة", "Screen sharing")) {
-            Text(tr("تُرسل لقطة إلى Gemini فقط عند طلبك.", "A frame goes to Gemini only when you ask."))
-            Button(onClick = {
-                if (sharing) CaptureService.stop(context)
-                else consent.launch(
-                    context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()
-                )
-            }) { Text(if (sharing) tr("أوقف المشاركة", "Stop sharing") else tr("ابدأ المشاركة", "Start sharing")) }
-            if (sharing) {
-                OutlinedButton(onClick = {
-                    val frame = CaptureService.latestFrame()
-                    note = if (frame != null && model.app.session.sendFrame(frame)) sent else noSession
-                }) { Text(tr("أرسل الشاشة الآن", "Send screen now")) }
-            }
-            if (note.isNotEmpty()) Text(note)
-        }
-    }
-}
-
-@Composable
-fun AutomationScreen(model: MainViewModel) {
-    var command by remember { mutableStateOf("") }
-    val status by model.status.collectAsStateWithLifecycle()
-    val frequent by model.commands.collectAsStateWithLifecycle(emptyList())
-    Page {
-        FlowCard(tr("أوامر دون إنترنت", "Offline commands")) {
-            Text(tr(
-                "مثال: افتح واتساب، ارجع، انزل تحت، اقرأ الشاشة",
-                "e.g. open whatsapp, back, scroll down, read screen",
-            ))
-            OutlinedTextField(command, { command = it }, Modifier.fillMaxWidth())
-            Button(onClick = { model.runLocal(command) }) { Text(tr("نفّذ", "Run")) }
-            if (status.isNotEmpty()) Text(status)
-        }
-        if (frequent.isNotEmpty()) FlowCard(tr("الأكثر استخداماً", "Frequent")) {
-            frequent.forEach { item ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { model.runLocal(item.text) }, Modifier.weight(1f)) { Text(item.text) }
-                    TextButton(onClick = { model.deleteCommand(item.text) }) { Text(tr("حذف", "Delete")) }
-                }
-            }
+        listOf(Screen.API, Screen.AI, Screen.HISTORY, Screen.PERMISSIONS, Screen.PRIVACY, Screen.ABOUT).forEach { screen ->
+            FlowCard(modifier = Modifier.clickable { open(screen) }) { Text(tr(screen.ar, screen.en), fontSize = 17.sp) }
         }
     }
 }
@@ -439,7 +207,7 @@ fun PrivacyScreen(model: MainViewModel, open: (Screen) -> Unit) {
 @Composable
 fun AboutScreen() {
     Page {
-        FlowCard("FLOWDIVE AI 0.1.0") {
+        FlowCard("FLOWDIVE AI 0.2.0") {
             Text(tr("مساعد صوتي شخصي يتحكم في هاتفك بإذنك.", "A personal voice assistant that acts with your permission."))
         }
     }

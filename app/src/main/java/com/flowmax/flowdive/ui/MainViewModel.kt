@@ -1,7 +1,10 @@
 package com.flowmax.flowdive.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import com.flowmax.flowdive.automation.FlowAccessibilityService
+import com.flowmax.flowdive.capture.CaptureService
 import android.speech.tts.TextToSpeech
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -41,6 +44,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "✅ ${Backend(app.settings).test()}"
             }.getOrElse { "❌ ${it.message}" }
         }
+    }
+
+    val snapshot = MutableStateFlow<String?>(null)
+
+    fun run(action: Action) {
+        viewModelScope.launch {
+            val result = app.executor.execute(action)
+            status.value = "${result.status}: ${result.detail}"
+        }
+    }
+
+    /**
+     * Leaves FLOWDIVE, waits for the app behind it, then runs [action] there.
+     * A null action takes a snapshot. Reading and snapshots bring FLOWDIVE back.
+     */
+    fun quick(action: Action?, leave: () -> Unit) {
+        if (FlowAccessibilityService.instance == null) {
+            status.value = "فعّل خدمة الوصول أولاً / Enable accessibility first"
+            return
+        }
+        status.value = "…"
+        viewModelScope.launch {
+            leave()
+            delay(2500)
+            if (action == null) {
+                snapshot.value = FlowAccessibilityService.instance?.screenshot() ?: CaptureService.latestFrame()
+                status.value = if (snapshot.value != null) "تم أخذ اللقطة / Snapshot taken"
+                else "تعذرت اللقطة / Snapshot failed"
+            } else {
+                val result = app.executor.execute(action)
+                status.value = "${result.status}: ${result.detail}"
+            }
+            if (action == null || action == Action.ReadScreen) comeBack()
+        }
+    }
+
+    private fun comeBack() {
+        val intent = Intent(app, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        FlowAccessibilityService.instance?.startActivity(intent)
     }
 
     /** Offline path: no network, fixed phrases only. */
